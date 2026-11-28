@@ -1,9 +1,11 @@
 # Angular developer's guide
 
 A teaching artifact: a small, production-shaped **Angular 22** app that
-demonstrates how to structure an Angular codebase — clean architecture layers,
-an end-to-end error pipeline, dependency wiring, a token design system, and a
-screen-per-topic guide. Mirrors the sibling `react_developers_guide`.
+demonstrates how to structure an Angular codebase **the Angular way** —
+folders by feature (`core/` singletons + `shared/` primitives +
+`features/<feature>/`), DI via `inject()` with `providedIn: 'root'` services,
+HttpClient with functional interceptors, typed errors thrown by data access and
+caught per component, a token design system, and a screen-per-topic guide.
 
 > **Docker-first.** All tooling (Node, Angular CLI, deps, the test runner) runs
 > inside Docker. The host needs only Docker — there is intentionally **no
@@ -61,8 +63,9 @@ above — no `webServer`; point it with `E2E_BASE_URL` (defaults to
 `http://127.0.0.1:8080`). CI gates every push through it.
 
 Vitest via the Angular `@angular/build:unit-test` builder (jsdom). Integration
-specs render the real DI/router tree; pure units cover `core` (result, guards,
-config) and `data/providers`.
+specs render the real DI/router tree; pure units cover the typed-error core and
+the posts data access (offline-first matrix against fake `PostsApi`/`PostsDb`
+doubles); a static invariants spec locks the folder boundaries.
 
 ## Environments / flavours
 
@@ -93,16 +96,18 @@ UTM convention for links pointing at https://angulardevelopersguide.mayankcodewo
 
 ## Project layout
 
-See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the layering, the error pipeline
-(`AppException → Failure → Result<T>`), key decisions, and the testing posture.
+See [`ARCHITECTURE.md`](./ARCHITECTURE.md) for the folders-by-feature layout,
+the data path (HttpClient + interceptors + typed thrown errors), key decisions,
+and the testing posture.
 
 ```
-src/
-  domain/   pure models + repository contracts + use cases
-  data/     remote (HttpClient/DTOs/interceptors), local (Dexie/DAOs),
-            repositories (offline-first), fake (in-memory)
-  core/     Result<T>, error-handling pipeline, config, scenario, DI tokens
-  ui/       design-system tokens + shared presentational components
-  app/      shell, lazy route table, views (one folder per screen)
-  environments/  prod / development / staging
+src/app/
+  core/       singletons: config, DI tokens, typed-error mapping, retry
+              interceptor, failure-injection scenario, analytics
+  shared/     presentational primitives (standalone components, pipes,
+              directives) + design-system tokens/ThemeService
+  features/   one folder per capability — routes + pages (+ data-access/domain
+              for the posts data feature)
+  layout/     route-path constants
+environments/  prod / development / staging (fileReplacements)
 ```

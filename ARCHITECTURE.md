@@ -1,10 +1,14 @@
 # Architecture
 
 This app is a **teaching artifact**: it is itself a small, production-shaped
-Angular 22 app whose job is to demonstrate how an Angular codebase can be
-structured. It mirrors a sibling React guide concept-for-concept. The hard
-parts — layering, error handling, dependency wiring — are done the way they are
-on purpose, and this document records *why*.
+Angular 22 app whose job is to demonstrate how an Angular codebase is
+structured — by following **the Angular ecosystem's own standard architecture**,
+not a template imported from another stack. The hard parts — feature-first
+folders, DI wiring, error handling — are done the way Angular's docs and mature
+community practice prescribe, and this document records *why*. (Earlier versions
+of this guide mirrored a sibling Flutter guide's layer-first template —
+use cases, repository interface/impl, a `Result` envelope — kept today only as
+clearly-framed contrast exhibits inside the app.)
 
 ## Docker-first
 
@@ -12,7 +16,7 @@ All tooling (Node, Angular CLI, deps, the test runner) lives **in Docker**. The
 host machine only needs Docker. There is intentionally **no `node_modules` on the
 host** — install/build/test/serve all run inside the container.
 
-- Dev: `.docker/docker-compose.dev.yml` (HMR dev server on :4200). Prod: `.docker/docker-compose.prod.yml` (nginx on :80). See `README.md`.
+- Dev: `.docker/docker-compose.dev.yml` (HMR dev server on :4200). Prod: `.docker/docker-compose.prod.yml` (nginx on :8080). See `README.md`.
 - The dev container (`.docker/Dockerfile.dev`) mounts the project and keeps its
   own `node_modules` in an anonymous volume, so the host stays clean.
 - The prod image (`.docker/Dockerfile.prod`) is a two-stage build: Node builds
@@ -20,117 +24,127 @@ host** — install/build/test/serve all run inside the container.
   running fully as the non-root `nginx` user (pid + temp paths relocated to
   `/tmp` via `.docker/nginx/nginx.conf`).
 
-## Layering
+## Layout — folders by feature
+
+The standard Angular shape for a single-app workspace (the Nx equivalent
+classifies the same folders as libs by scope and type; the boundary rules are
+identical):
 
 ```
-domain/        ← pure business models + contracts. No framework, no I/O.
-  models/         value objects (Post, Link)
-  repositories/   interfaces (PostRepository) — the seam data implements
-  usecases/       application logic (GetPostsUseCase)
+src/app/
+  core/               ← singletons: config, interceptors, error mapping, scenario
+    config/             AppConfig built from Angular environment files + Logger
+    di/tokens.ts        APP_CONFIG (the one value-shaped InjectionToken)
+    error-handling/     typed exceptions, HttpErrorResponse mapping, classifier
+    interceptors/       functional retry interceptor (HttpInterceptorFn)
+    scenario/           dev-only failure-injection toggles (ScenarioService)
+    analytics/          Umami + Faro beacon loaders (self-contained)
 
-data/          ← implements the domain contracts. Talks to the outside world.
-  remote/         HttpClient + DTOs + functional interceptors
-  local/          IndexedDB (Dexie) + DAOs
-  repositories/   PostRepositoryImpl — orchestrates remote + local, offline-first
-  fake/           in-memory fakes for dev + tests
+  shared/             ← presentational primitives, no feature knowledge
+    components/         section-wrapper, text-block, code-block, example,
+                        content-group-wrapper, link-card, show-error,
+                        theme-toggle, hub-view, placeholder
+    design-system/      tokens.css (CSS vars) + ThemeService signal + sizes
 
-core/          ← cross-cutting infra shared by every layer.
-  result.ts       Result<T> — the domain return type for fallible work
-  error-handling/ AppException (data) → Failure (domain) pipeline
-  config/         AppConfig built from Angular environment files
-  scenario/       dev-only failure-injection knobs (ScenarioService signals)
-  di/tokens.ts    InjectionToken seam (POST_REPOSITORY, GET_POSTS_USE_CASE, APP_CONFIG)
+  features/           ← one folder per capability; everything it owns
+    posts/              the shared posts data story
+      domain/post.ts        Post — the model the UI consumes
+      data-access/          PostsService + PostsApi/PostsDb contracts + fakes
+                            + post.dto + providePosts(config) + getWiring()
+    home/  about/  angular-fundamentals/  ts-js-fundamentals/  ui/
+    lifecycle/  navigation/  state-management/  api-handling/
+    database-handling/  exception-handling/  dependency-management/
+    architecture/  testing/  debugging/  environments/  best-practices/
+      <feature>.routes.ts   the lazy route subtree (loadChildren from app.routes)
+      pages/                smart screen components (one per route)
+      ui/                   feature-local presentational pieces (where present)
 
-ui/            ← presentation. Reads domain + core, never data internals.
-  design-system/  tokens (CSS vars) + ThemeService signal
-  components/     shared presentational primitives (standalone, OnPush, signals)
-app/           ← the application shell + routing + screen folders.
-  app.routes.ts   lazy route table (loadComponent), named `routes` export
-  app.config.ts   providers: router, HttpClient+interceptors, provideData(config)
-  views/          one folder per topic screen; hubs → sub-screens
-  layout/         route-path constants
-environments/  ← Angular environment files swapped per flavour via fileReplacements
+  app.config.ts       providers: router, HttpClient+interceptors, providePosts
+  app.routes.ts       lazy feature table (loadChildren), named `routes` export
+  layout/             route-path constants (RoutePaths)
+environments/        ← swapped per flavour via fileReplacements (angular.json)
 ```
 
-**Invariant:** dependencies point inward/downward. `domain` depends on nothing
-but `core/result`. `data` depends on `domain` + `core` (+ Angular + Dexie).
-`ui`/`app` depend on `domain` + `core`, and on `data` *only* through the DI
-tokens in `core/di/tokens.ts`. A view never imports a DTO, a DAO, or
-`HttpClient` — except for two deliberately-localised **teaching zones** that
-exist to demonstrate the very thing the rule otherwise forbids:
+**Boundary rules** (enforced by `src/architecture-invariants.spec.ts`, a static
+source-scanning spec — Sheriff/eslint-plugin-boundaries would be the lint-based
+equivalent but that would add a dependency this repo doesn't carry):
 
-- `app/views/database_handling/demo-cache-wiring.ts` — a hand-written wiring
-  file showing how the repository/cache slots are composed, and
-- `app/views/state_management/rxjs_server_state/**` — a self-contained
-  HttpClient / RxJS / caching teaching module that builds its own
-  **component-scoped** `HttpClient` (via a child `EnvironmentInjector` in
-  `scoped-http-client.ts`) so it never touches the app's real pipeline or the
-  global `retryInterceptor`.
+1. `core/` never imports `features/` or `shared/` — it is the bottom layer.
+2. `shared/` never imports `features/` — presentational primitives take inputs
+   and emit outputs only.
+3. A feature never imports another feature. The one sanctioned cross-feature
+   seam is the **posts data-access + domain** (`features/posts/`), which the
+   teaching screens consume through `PostsService` / the `PostsApi`/`PostsDb`
+   contracts.
+4. Screens never import transport concretes: no `HttpClient`, no `PostDTO`, no
+   Dexie/DAO, no `PostsApiService`/`PostsDbService`. Two deliberately-localised
+   **teaching zones** exist to demonstrate the very thing the rule otherwise
+   forbids, and the invariants spec enforces them as the ONLY exceptions:
+   - `features/database-handling/pages/demo-cache-wiring.ts` — the cache demo's
+     component-scoped DI wiring, and
+   - `features/state-management/pages/rxjs-server-state/**` — a self-contained
+     HttpClient/RxJS teaching module that builds its own component-scoped
+     client so it never touches the app's real pipeline or interceptors.
+5. No `enum` anywhere — const-object + literal union (erasable-only TS).
 
-Both are enforced as the only allowed exceptions by
-`src/architecture-invariants.spec.ts`. `getWiring(config)` in `data/providers`
-is a pure metadata helper (returns `{ remote, db }` strings) and may be
-imported by the Dependency-management screen for introspection — it leaks no
-concrete class.
+## The data path
 
-## The error pipeline
-
-This is the part most teams get wrong, so it is the spine of the app.
+One feature, one folder: `features/posts/data-access/` owns everything about
+fetching posts, wired with Angular's own DI.
 
 ```
-engine error (HttpClient / IndexedDB / JSON)
-   │  PostApiService / PostDAO catch
-   ▼
-AppException   (data-layer only; typed, chained via .cause)
-   │  httpErrorToException      (HttpErrorResponse → AppException, status-based)
-   │  mapExceptionToFailure     (recursive over the cause chain)
-   ▼
-Failure        (domain/presentation; kind + severity + user message)
-   │  PostRepositoryImpl         (with optional cache fallback → chained CacheFailure)
-   ▼
-Result<T>      (Success<T, warning?> | Failed)  — the value the UI consumes
+UI  (component, OnPush + signals)
+      │  await inject(PostsService).getPosts()      ← the ONE seam
+      ▼
+PostsService                     ← features/posts/data-access: caching policy
+   ├──► PostsApi   ('fake' → FakePostsApi · 'live' → PostsApiService)
+   │        └── HttpClient → functional interceptors (retry) → REST /posts
+   │            returns PostDTO[]      engine error → TYPED exception (thrown)
+   └──► PostsDb    ('fake' → FakePostsDb · 'live' → PostsDbService / Dexie)
+            write-through cache · on fetch failure: serve cache + notice signal
 ```
 
-- **Two stages, not one.** `AppException` is technical (what broke: network,
-  server, db). `Failure` is semantic (what to show the user, how loudly). They
-  are decoupled so the UI reasons only about `Failure.kind`/`severity` and
-  never imports HTTP concepts.
-- **Causality is preserved.** Both `AppException.cause` and `Failure.cause`
-  chain, so a compound failure ("served stale cache *because* the network
-  failed *because* the request timed out") reconstructs the whole story for
-  logs (`Failure.chain`).
-- **Severity drives presentation.** Critical → full-screen `<ui-show-error/>`;
-  Warning/Info → non-blocking snackbar. `Result.Success` may carry a
-  non-blocking `warning` (stale data + network failure in one value) — the
-  offline-first pattern.
+- **Real services, `inject()`, `providedIn: 'root'`.** There is no external
+  container to add. Swappable contracts are **abstract classes**
+  (`PostsApi`, `PostsDb`) — the class is its own DI token — bound once by
+  `providePosts(config)` from `AppConfig.wiring` (fake vs live per environment).
+- **HttpClient + functional interceptors** own transport. `retry.interceptor.ts`
+  is an `HttpInterceptorFn` — idempotent-only, exponential full-jitter, never
+  retries already-typed errors, maps exhausted errors via the shared
+  `httpErrorToException`.
+- **Typed errors are THROWN and handled per component.** Data access throws
+  `NetworkException` / `TimeoutException` / `ServerException` / `AuthException` /
+  `AppDatabaseException` (chained via the standard `Error.cause`); the component
+  catches, runs `classifyError(e)` → `{kind, severity, message}`, and decides
+  the treatment: critical → full-screen `<ui-show-error/>`, warning →
+  non-blocking banner. There is **no `Result` envelope and no `Failure` type** —
+  one error stage plus one presentation decision.
+- **The offline-first fallback lives in the service.** Remote-first,
+  write-through cache; on failure a cache hit serves stale posts plus a
+  non-blocking `notice` signal, a cache miss re-throws the original typed error,
+  and a failing cache read chains an `AppDatabaseException` over the upstream
+  error via `Error.cause`.
+- **Signals drive the UI.** Components are standalone, `OnPush`, and use
+  `signal`/`computed`/`effect` and the `input()`/`output()` signal APIs.
 
 ## Key decisions
 
-- **`Result<T>` instead of exceptions across the domain boundary.** Forces every
-  fallible call site to acknowledge failure at the type level; no forgotten
-  `try/catch`. Exceptions still exist *inside* `data/` (typed `AppException`s)
-  but are converted to `Result` before crossing into the domain.
+- **Folders by feature, not layers first.** `features/<feature>/` groups the
+  routes, pages, and (where a feature owns data) its data-access/domain. This is
+  the shape angular.dev, Nx guidance and the ecosystem converged on; the old
+  layer-first `domain/ data/ core/ ui/` tree was a Flutter template ported
+  across stacks and is gone.
+- **No use-case classes.** A service *is* the application layer in Angular; DI
+  provides the testability seam (override `PostsApi` with a fake in tests — see
+  `posts.service.spec.ts`).
 - **Const-object + literal union instead of `enum`.** The project targets
   Angular's erasable-only TS; enums aren't erasable. `const Foo = {...} as const;
   type Foo = (typeof Foo)[keyof typeof Foo]` gives runtime values + a literal
   union with no syntax that survives compilation.
-- **Angular native DI instead of a hand-rolled container.** Unlike the React
-  guide (which hand-rolls a service locator), Angular has first-class DI.
-  `core/di/tokens.ts` defines `InjectionToken`s; `data/providers.ts`
-  `provideData(config)` registers the fake-vs-live wiring (chosen from
-  `AppConfig.wiring`) and the repository/use-case tokens. Screens resolve these
-  via `inject(...)` — no prop-drilling. `getWiring(config)` exposes the runtime
-  swap for the dependency-management screen's introspection.
-- **Functional HttpClient interceptor for retries.** `retry.interceptor.ts` is an
-  `HttpInterceptorFn` (RxJS) — idempotent-only, exponential full-jitter, never
-  retries errors that are already `AppException`s, and maps exhausted errors via
-  `httpErrorToException`.
-- **Token-driven design system.** CSS custom properties are the single source of
-  truth (`ui/design-system/tokens.css`); dark mode is a `[data-theme]` attribute
-  flip driven by the `ThemeService` signal. Components consume `var(--…)` tokens,
-  never hard-coded colors.
-- **Signals throughout the UI.** Components are standalone, `OnPush`, and use
-  `signal`/`computed`/`effect` and the `input()`/`output()` signal APIs.
+- **Token-driven design system.** CSS custom properties are the single source
+  of truth (`shared/design-system/tokens.css`); dark mode is a `[data-theme]`
+  attribute flip driven by the `ThemeService` signal. Components consume
+  `var(--…)` tokens, never hard-coded colors.
 - **Strict TypeScript.** `strict` + `noUncheckedIndexedAccess` enforced.
 
 ## Environments / flavours
@@ -139,7 +153,8 @@ Angular environment files (`environments/environment.ts` prod default,
 `environment.development.ts`, `environment.staging.ts`) are swapped wholesale by
 `fileReplacements` in `angular.json`. Each carries `production`, `name`,
 `wiring` (fake/live remote + db), `apiBaseUrl`, and `scenario` (dev failure
-injection). `core/config` turns the raw record into a typed `AppConfig`.
+injection). `core/config` turns the raw record into a typed `AppConfig`, which
+`providePosts(config)` reads to bind the fake-vs-live implementations.
 
 ## NgRx peer-dependency
 
@@ -148,15 +163,13 @@ The state-management screens use `@ngrx/store`, `@ngrx/effects`,
 **21.1.1**, whose `peerDependencies` pin `@angular/core ^21`; this project is on
 **Angular 22.1**. NgRx 22 exists only as beta/rc (no stable cut as of
 2026-08-06), so a teaching artifact shouldn't adopt it yet. The two stacks are
-runtime-compatible (NgRx's public API did not change between 21 and 22 in ways
-this app touches), so the install is done with `--legacy-peer-deps` to tolerate
+runtime-compatible, so the install is done with `--legacy-peer-deps` to tolerate
 the peer mismatch:
 
 - `.docker/Dockerfile.dev`'s `npm ci --legacy-peer-deps` bakes the deps into
   the dev image; one-off `docker compose run … npm i` commands inside the
   container must pass the same flag.
-- When `@ngrx/*@22` ships a **stable** release, upgrade (`npm i @ngrx/store@^22
-  @ngrx/effects@^22 @ngrx/store-devtools@^22 @ngrx/signals@^22`), drop the
+- When `@ngrx/*@22` ships a **stable** release, upgrade, drop the
   `--legacy-peer-deps` flag from Dockerfile.dev, and remove this section.
 
 This is a deliberate, documented workaround — not an oversight.
@@ -165,16 +178,18 @@ This is a deliberate, documented workaround — not an oversight.
 
 The test runner is Vitest via the `@angular/build:unit-test` builder (`ng test`,
 runs in jsdom). Specs render the **real** DI/router tree (integration-style
-smoke tests — e.g. `app.spec.ts`) rather than a mock shell, plus unit tests for
-the pure core (`result`, `error-handling/guards` + `stringify`, `config`,
-`data/providers`). A global `src/test/setup.ts` polyfills `window.matchMedia`
-(jsdom omits it) so `ThemeService` constructs under test.
+smoke tests — e.g. `app.spec.ts`) plus unit tests for the pure core
+(`exceptions`, `classify`, config) and the posts data access
+(`posts.service.spec.ts` drives the offline-first matrix against fake
+`PostsApi`/`PostsDb` doubles bound through the same abstract-class contracts the
+app uses). A global `src/test/setup.ts` polyfills `window.matchMedia` (jsdom
+omits it) so `ThemeService` constructs under test.
 
 `src/architecture-invariants.spec.ts` is a static, source-scanning regression
 guard (it reads every `.ts` file under `src/` raw, via Vite's
 `import.meta.glob('?raw')`, and strips template-literal code samples before
-matching real `import` statements). It locks the four invariants from the
-Layering + Key decisions sections: `domain/` is framework-free; `data/` never
-imports `ui/`/`app/`; views reach `data/` only through the DI seam (with the two
-documented teaching zones above as the sole exceptions); and no `enum` is
-declared anywhere in `src/`.
+matching real `import` statements). It locks the invariants from the Boundary
+rules section: the dead Flutter-style pipeline stays dead; screens reach the
+posts data access only through its seam (with the two documented teaching zones
+as the sole exceptions); `core/`/`shared/`/`features/` boundaries hold; and no
+`enum` is declared anywhere in `src/`.

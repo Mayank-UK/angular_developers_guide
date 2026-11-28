@@ -1,0 +1,173 @@
+<div class="page">
+  <!-- 0. The error model at a glance -->
+  <ui-section-wrapper title="Exception handling — the Angular way in this app">
+    <ui-content-group-wrapper
+      title="One error stage + one presentation decision"
+    >
+      <ui-text-block text="This app throws typed errors from the data access and catches them in the component. There is no Result envelope to unwrap and no second 'Failure' vocabulary: exceptions are the platform's error channel, the standard Error.cause chains the story for logs, and the catching component decides the presentation — classifyError turns any caught value into {kind, severity, message}, and severity drives the treatment mechanically: critical → full-screen <ui-show-error/> (blocking); warning/info → non-blocking banner. The UI never reasons about HTTP status codes or engine errors — only about the typed exceptions it catches." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.pipeline"
+        [defaultOpen]="true"
+        caption="engine error → typed AppException (thrown) → component catch → classifyError → severity-driven presentation."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="The typed error vocabulary"
+    >
+      <ui-text-block text="Five concrete exceptions name the kinds of failure the data access can hit: NetworkException (status 0 / fetch failed), TimeoutException (408, extends NetworkException), ServerException (any non-2xx the server answered with), AuthException (401/403), and AppDatabaseException (IndexedDB/Dexie). Each chains the original engine error via the standard Error.cause — no custom chain type. They live in src/core/error-handling/exceptions.ts, shared by the retry interceptor, the posts data access, and the fakes' failure injection." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.exceptions"
+        [defaultOpen]="true"
+        caption="src/core/error-handling/exceptions.ts — typed errors chained via Error.cause."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 1. The HTTP mapping -->
+  <ui-section-wrapper
+    title="HttpErrorResponse → typed exception — one shared mapping"
+  >
+    <ui-content-group-wrapper
+      title="Single source of truth for the status→type table"
+    >
+      <ui-text-block text="Angular's HttpClient surfaces non-2xx and network failures as an HttpErrorResponse. Rather than letting that raw engine shape leak to callers, one function maps it to a typed exception: status 0 → NetworkException, 408 → TimeoutException, 401/403 → AuthException, 5xx (and any other answered status, like 404) → ServerException carrying the body's message when present. The retry interceptor uses the same mapping when it gives up; toAppException upgrades any other thrown value (TypeError from fetch, SyntaxError from JSON, a malformed payload) so callers only ever catch typed errors." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.httpMap"
+        [defaultOpen]="true"
+        caption="src/core/error-handling/http-error.ts — httpErrorToException + toAppException."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 2. The component's decision -->
+  <ui-section-wrapper
+    title="classifyError — the presentation decision"
+  >
+    <ui-content-group-wrapper
+      title="Severity is chosen by the catcher, not carried in the error"
+    >
+      <ui-text-block text="Who decides that a network failure is 'critical' and an auth failure is just a 'warning'? In this app: the component that catches the error — through one shared pure helper so the decision is consistent everywhere and still overridable per screen. classifyError maps a caught value to {kind, severity, message}; the template branches on severity exactly the way a consuming view does. The companion errorCauseChain walks the standard Error.cause chain (oldest first) for logs and debugging." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.classify"
+        [defaultOpen]="true"
+        caption="src/core/error-handling/classify.ts — classifyError + errorCauseChain."
+      />
+      <ui-code-block
+        language="text"
+        [code]="snippets.severityMap"
+        caption="The caught → classified → severity table."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 3. The retry interceptor -->
+  <ui-section-wrapper
+    title="The retry interceptor — transient errors die in the interceptor chain"
+  >
+    <ui-content-group-wrapper
+      title="Idempotent-only, exponential full-jitter"
+    >
+      <ui-text-block text="retry.interceptor.ts is a functional HttpInterceptorFn registered once in app.config.ts. It retries only idempotent methods (GET/HEAD/OPTIONS/PUT/DELETE) on transient failures (network / timeout) with exponential full-jitter backoff to avoid thundering-herd retries against a recovering server. Errors that are already typed AppExceptions are never retried — they are intentional, not transient. On exhaustion the error is mapped to a typed AppException via the shared httpErrorToException mapping, so callers only ever catch one error shape." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.interceptor"
+        caption="src/core/interceptors/retry.interceptor.ts — HttpInterceptorFn + catchError + timer + concatMap."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 4. Cause chains -->
+  <ui-section-wrapper
+    title="Cause chains — the compound story survives"
+  >
+    <ui-content-group-wrapper
+      title="Error.cause is the chain; the log reads like a narrative"
+    >
+      <ui-text-block text="Compound failures happen: the cache was the fallback and the cache failed too. The typed exceptions carry the upstream error as the standard Error.cause, so the whole story reconstructs from one value — no custom chain type. PostsService builds exactly that when its cache fallback fails; a stale-cache SUCCESS carries its context as a non-blocking notice signal instead of a wrapped value. errorCauseChain prints the narrative, oldest cause first." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.causeChain"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/posts.service.ts — the chained cache error + the notice signal."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 5. Live demo 1: the pipeline -->
+  <ui-section-wrapper
+    title="Live — the thrown-error path through the real data access"
+  >
+    <ui-content-group-wrapper
+      title="inject(PostsService) → await → catch"
+    >
+      <ui-text-block text="The demo provides its own PostsService instance and awaits getPosts() in a try/catch. In dev wiring the fetch goes to FakePostsApi, which reads ScenarioService. Use the controls: flip the scenario to network / timeout / server error and press 'run pipeline' to drive the genuine thrown-error path — the caught exception is classified and rendered through <ui-show-error/> with a working Retry. Reset returns the toggles to their environment defaults." />
+    </ui-content-group-wrapper>
+    <ui-example label="Real inject(PostsService) → posts or a caught typed error">
+      <app-exception-pipeline-demo />
+    </ui-example>
+  </ui-section-wrapper>
+
+  <!-- 6. Live demo 2: the mapping -->
+  <ui-section-wrapper
+    title="Live — status code in, presentation fields out"
+  >
+    <ui-content-group-wrapper
+      title="The REAL httpErrorToException + classifyError, in the browser"
+    >
+      <ui-text-block text="Pick an HTTP response status; the demo synthesises a real HttpErrorResponse and runs it through the exact functions the app ships — httpErrorToException (the status → typed-exception table) and then classifyError (the presentation decision). All three stages print live: the engine error, the typed exception chained onto it, and the fields a component would render. This is the single source of truth for the '404 maps to what?' question." />
+    </ui-content-group-wrapper>
+    <ui-example label="HttpErrorResponse → typed exception → ClassifiedError">
+      <app-exception-mapping-demo />
+    </ui-example>
+  </ui-section-wrapper>
+
+  <!-- 7. Live demo 3: severity-driven presentation -->
+  <ui-section-wrapper
+    title="Live — severity drives the treatment"
+  >
+    <ui-content-group-wrapper
+      title="critical → blocking frame; warning → non-blocking banner"
+    >
+      <ui-text-block text="Pick a caught error; the demo builds it with the REAL exception constructors, runs it through the REAL classifyError, and renders the treatment the way a consuming view would: critical → full-screen <ui-show-error/> with Retry; warning → a dismissible non-blocking banner. The chained cache error (an AppDatabaseException with a NetworkException as its Error.cause) shows the compound story; the untyped Error shows the catch-all path. The cause-chain panel below the demo prints errorCauseChain for whatever is selected." />
+    </ui-content-group-wrapper>
+    <ui-example label="Caught error → classifyError → blocking or non-blocking">
+      <app-exception-severity-demo />
+    </ui-example>
+  </ui-section-wrapper>
+
+  <!-- 8. How a view consumes it -->
+  <ui-section-wrapper
+    title="How a view consumes it — try/catch + classify"
+  >
+    <ui-content-group-wrapper
+      title="The component owns the treatment"
+    >
+      <ui-text-block text="The view imports neither HttpClient nor a DTO — only PostsService and the shared classifier. Await the call inside try/catch; on success read the service's notice signal (the offline-first stale-cache case is a non-blocking banner, not a wrapped value); on failure classify the caught error and set the error state. The OnPush template @switches on status: spinner, post list + optional notice banner, or the blocking error frame. The same pattern works for RxJS pipelines with catchError — see the RxJS / server-state screen." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.consume"
+        [defaultOpen]="true"
+        caption="This screen's own PipelineDemo — inject(PostsService) + try/catch + classifyError."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 9. Contrast exhibit -->
+  <ui-section-wrapper
+    title="Contrast — the two-stage Failure pipeline this guide used to teach"
+  >
+    <ui-content-group-wrapper title="Why the old model is gone (kept as a reference, not a recommendation)">
+      <ui-text-block text="Earlier versions of this guide mapped every engine error through a technical AppException into a semantic Failure (with a severity property), then wrapped it in a Result union so failures were 'values, not throws'. That is the Flutter/Android idiom — in TypeScript it costs a .ok-narrowing at every call site and a second vocabulary. The exhibit below records the mapping, clearly framed as history rather than guidance." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.contrast"
+        [defaultOpen]="true"
+        caption="History, not guidance: the old two-stage pipeline vs the Angular-standard one stage + one decision."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+</div>

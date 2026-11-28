@@ -1,0 +1,218 @@
+<div class="page">
+  <!-- 0. The whole data path at a glance -->
+  <ui-section-wrapper title="API handling — the Angular way in this app">
+    <ui-content-group-wrapper
+      title="One feature folder, one service to inject"
+    >
+      <ui-text-block text="A component in this app never talks to the network directly. It injects ONE service — PostsService from features/posts/data-access — and that folder owns everything about fetching posts: the transport contract (PostsApi), the wire DTO, the local cache contract (PostsDb), the fakes, and the provider function that picks fake-vs-live from the environment. There is no use-case class and no Result envelope to unwrap: the service RETURNS posts or THROWS a typed error, and the component decides what that means for its UI. This is the standard Angular data path — HttpClient with functional interceptors for transport, DI via inject() for wiring, signals for the UI state." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.pipeline"
+        [defaultOpen]="true"
+        caption="component → PostsService → POSTS_API (HttpClient + interceptors) / POSTS_DB (cache). The real code lives in features/posts/data-access."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="What each piece is responsible for"
+    >
+      <ui-text-block text="PostsService — the data-access service screens inject (providedIn: 'root'). Owns the feature's caching policy: remote-first, write-through to the cache, fall back to the cache on failure and surface a non-blocking notice.
+
+PostsApi / PostsApiService — the transport contract (an abstract class, which is itself a DI token) and its live HttpClient implementation. The only place that knows about HTTP. Raw engine errors are upgraded to typed exceptions before they leave the folder.
+
+PostDTO — the wire/on-disk shape. It validates the payload (throwing on malformed data so NaN ids never reach the UI) and maps to the clean Post model. DTOs never leak past data-access — the view imports the Post, never a PostDTO.
+
+PostsDb / PostsDbService — the cache contract and its Dexie/IndexedDB implementation. Write-through on success, fallback source on failure.
+
+providePosts(config) — the composition root: reads AppConfig.wiring (fake | live) once at bootstrap and binds both contracts. One environment flip re-wires the graph; no screen changes." />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 1. Feature-first layout -->
+  <ui-section-wrapper title="Feature-first — the data access lives with its feature">
+    <ui-content-group-wrapper
+      title="folders by feature, not layers-first"
+    >
+      <ui-text-block text="The Angular standard for a growing app is folders-by-feature: app/core for singletons (config, interceptors, error mapping, scenario toggles), app/shared for presentational primitives, and app/features/<feature> for everything a capability owns — its data-access, its domain models, its pages. This guide's posts feature shows the shape: one folder you can read top to bottom, no cross-layer treasure hunt. (The Nx equivalent at multi-team scale classifies the same folders as libs by scope and type; the boundary rules are identical.)" />
+      <ui-code-block
+        language="text"
+        [code]="snippets.feature"
+        [defaultOpen]="true"
+        caption="src/app/features/posts/ — the whole posts data story in one place."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 2. DI -->
+  <ui-section-wrapper
+    title="DI — inject() + abstract-class contracts, not a service locator"
+  >
+    <ui-content-group-wrapper
+      title="The service IS the application layer"
+    >
+      <ui-text-block text="Angular ships a real DI system, so there is nothing external to add and no hand-rolled container to maintain. Real services are @Injectable({ providedIn: 'root' }) and resolved with inject() anywhere in an injection context. For swappable contracts, the idiomatic modern shape is an abstract class: it serves as both the type and the token, and a provider function chooses the implementation. The PostsService is injectable as-is; the demos re-provide it at component level when they need their own instance — the hierarchical injector does the rest." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.tokens"
+        [defaultOpen]="true"
+        caption="PostsApi as an abstract-class token + the providePosts factory binding."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="Fake-vs-live wiring is one provider function"
+    >
+      <ui-text-block text="providePosts(config) reads AppConfig.wiring (fake | live, swapped per environment via angular.json fileReplacements) and binds PostsApi and PostsDb to their implementations through factories. HttpClient is intentionally NOT provided here — the fake path needs no HTTP, and the live path consumes provideHttpClient(withInterceptors([retryInterceptor])) registered once in app.config.ts. So flipping dev → prod changes the wiring object in one environment file and the entire graph re-wires; no view changes." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.providers"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/posts.providers.ts — providePosts(config) wires fake-vs-live."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 3. DTOs -->
+  <ui-section-wrapper
+    title="DTOs — the shape on the wire, not in the app"
+  >
+    <ui-content-group-wrapper title="DTO ≠ domain model, on purpose">
+      <ui-text-block text="The JSON the API returns is not the object the rest of the app works with. A DTO (Data Transfer Object) is the raw transport shape — it can change when the API changes, carry fields the app doesn't care about, and need validation (ids that arrive as strings, missing fields). The DTO owns that mess: it validates the payload (throwing on malformed data) and maps to the clean domain model. If the API renames a field, you fix one mapper, not every screen. In TypeScript types are erased at runtime, so a DTO is a plain interface plus pure conversion functions. DTOs never leave the data-access folder." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.dto"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/post.dto.ts — PostDTO + postDtoFromJson (validates) + dtoToPost (maps to domain)."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 4. Transport -->
+  <ui-section-wrapper
+    title="HttpClient + interceptors — the only place that knows the network"
+  >
+    <ui-content-group-wrapper
+      title="The transport returns DTOs and throws typed errors"
+    >
+      <ui-text-block text="PostsApiService is the live implementation of the PostsApi contract. It calls HttpClient, checks the response shape, and deserializes into DTOs. Anything that goes wrong (HttpErrorResponse, a malformed payload) is upgraded to a typed exception and THROWN — callers never see a raw HttpErrorResponse. Note how APP_CONFIG supplies apiBaseUrl — the service is environment-driven, not hard-coded." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.remote"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/posts-api.ts — inject(HttpClient) + inject(APP_CONFIG) + toAppException."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="The retry interceptor — functional, idempotent, jittered"
+    >
+      <ui-text-block text="retry.interceptor.ts is a functional HttpInterceptorFn registered once in app.config.ts via withInterceptors([retryInterceptor]). It retries only idempotent methods (GET/HEAD/OPTIONS/PUT/DELETE) on transient failures (network / timeout) with exponential full-jitter backoff (random(0, base * 2^(attempt-1))) to avoid thundering-herd retries against a recovering server. Errors that are already typed AppExceptions are never retried — they are intentional, not transient. On exhaustion the error is mapped to a typed AppException via the single shared httpErrorToException mapping, so callers only ever catch one error shape." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.interceptor"
+        caption="src/core/interceptors/retry.interceptor.ts — HttpInterceptorFn + catchError + timer + concatMap."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 5. The service + errors -->
+  <ui-section-wrapper
+    title="PostsService — caching policy + typed errors"
+  >
+    <ui-content-group-wrapper
+      title="Remote-first, write-through, fallback with a notice"
+    >
+      <ui-text-block text="PostsService answers 'where does the data come from?'. On success it writes the remote DTOs through to the cache (best-effort — a cache-write failure is only logged). On failure it falls back: a cache hit yields the cached posts plus a non-blocking notice (stale data served — the offline-first pattern, carried by a signal instead of an envelope); a cache miss re-throws the original typed error (blocking); a cache read that itself throws yields an AppDatabaseException chained onto the upstream error via the standard Error.cause. The DTO → domain mapping (dtoToPost) happens here, once, so only Post objects travel up to the UI." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.service"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/posts.service.ts — getPosts() + serveFromCache fallback."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="Errors are thrown — the component catches"
+    >
+      <ui-text-block text="Expected failures (no network, server 500, empty cache) are outcomes the UI must handle — but in Angular they travel as exceptions, the same way RxJS and the DOM report errors. Typed AppExceptions leave the data access; the component catches them and makes the presentation decision: classifyError turns any caught value into {kind, severity, message}, and severity drives the treatment (critical → full-screen <ui-show-error/> with Retry; warning → non-blocking banner). One error stage, not two: the standard Error.cause chain preserves the whole story for logs. This replaces the old AppException → Failure → Result pipeline — see the contrast exhibit below." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.httpMap"
+        [defaultOpen]="true"
+        caption="src/core/error-handling/http-error.ts + core/error-handling/classify.ts."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 6. Fake wiring — why the demo works offline -->
+  <ui-section-wrapper
+    title="Fake wiring — why the live demo runs offline"
+  >
+    <ui-content-group-wrapper
+      title="Dev wiring points the contracts at in-memory fakes"
+    >
+      <ui-text-block text="The dev environment (environment.development.ts) sets wiring to { remote: 'fake', db: 'fake' }, so providePosts binds FakePostsApi and FakePostsDb instead of the live PostsApiService / PostsDbService. FakePostsApi returns canned PostDTO[] after a 600ms delay and throws typed exceptions based on ScenarioService toggles — so the error path is exercisable with no backend. The service, the providers, and the error mapping are all the REAL production code; only the leaf sources are swapped. That is why the live demo below drives the genuine thrown-error path (loading / success / error / offline-first notice) entirely offline." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.fake"
+        caption="features/posts/data-access/fake-posts-api.ts — reads ScenarioService, throws typed exceptions."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 7. CENTERPIECE: live demo -->
+  <ui-section-wrapper
+    title="Live — fetch posts through the real service"
+  >
+    <ui-content-group-wrapper
+      title="inject(PostsService) → await getPosts() → render"
+    >
+      <ui-text-block text="This is not a mock of the data path — it IS the data path. The demo provides its own PostsService instance (component-level provider, root DI fills POSTS_API/POSTS_DB) and awaits getPosts() in a try/catch. In dev wiring the fetch goes to FakePostsApi, which reads ScenarioService. Use the controls: press 'fetch posts' to load the canned data. Flip the scenario to network / timeout / server error and refetch to drive the genuine thrown-error path (rendered via <ui-show-error/> with a working Retry). Reset returns the toggles to their environment defaults. The wiring readout shows which implementations the DI graph actually bound for this run." />
+    </ui-content-group-wrapper>
+    <ui-example label="Real inject(PostsService) → posts or a typed throw">
+      <app-api-posts-demo />
+    </ui-example>
+  </ui-section-wrapper>
+
+  <!-- 8. How the view consumes it -->
+  <ui-section-wrapper
+    title="How the view consumes it — a signal state machine"
+  >
+    <ui-content-group-wrapper
+      title="The view holds no transport, only UI state"
+    >
+      <ui-text-block text="The view still needs loading / success / error states to render. The idiomatic Angular home for that is a small signal state driven by the awaited promise: call getPosts(), set the state from the result or the catch, and the OnPush template reacts because signal writes ARE the change-detection trigger. The component itself stays declarative: the template @switches on status and renders a spinner, the post list (plus the non-blocking notice banner when the service served the cache), or <ui-show-error/> for the caught error. The same shape scales up to toSignal-bridged RxJS for the heavier cases (see the RxJS / server-state screen)." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.consume"
+        [defaultOpen]="true"
+        caption="This screen's own PostsDemo — inject(PostsService) + a status signal + @switch."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 9. Contrast exhibit -->
+  <ui-section-wrapper
+    title="Contrast — the layer-first template this guide used to teach"
+  >
+    <ui-content-group-wrapper title="Why the old pipeline is gone (kept as a reference, not a recommendation)">
+      <ui-text-block text="Earlier versions of this guide taught a use-case → repository → Result pipeline ported from mobile architecture. It is a legitimate shape in Flutter/Android — but it is not the Angular standard, and Angular's own DI, HttpClient and error propagation already cover everything it tried to add. The exhibit below is kept deliberately, clearly framed as what NOT to reach for first in Angular; the deep dives (exception handling, dependency management) each call out the same lesson." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.contrast"
+        [defaultOpen]="true"
+        caption="History, not guidance: the old pipeline vs what Angular gives you out of the box."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 10. Angular vs the React sibling -->
+  <ui-section-wrapper
+    title="Angular vs the React sibling — same goals, different plumbing"
+  >
+    <ui-content-group-wrapper title="Where the standard Angular way differs">
+      <ui-code-block
+        language="text"
+        [code]="snippets.angularVsReact"
+        [defaultOpen]="true"
+        caption="DI (native), HttpClient + interceptors vs axios, DTO shape, thrown vs returned errors, state machine."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+</div>

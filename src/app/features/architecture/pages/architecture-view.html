@@ -1,0 +1,193 @@
+<div class="page">
+  <!-- 0. What architecture is, and why -->
+  <ui-section-wrapper
+    title="Architecture — how this app's code is organised to stay maintainable"
+  >
+    <ui-content-group-wrapper
+      title="Separating things that change for different reasons"
+    >
+      <ui-text-block text="Architecture is not about folders for their own sake — it is a rule about which code is allowed to know about which other code. As a feature grows, different parts change at different speeds and for different reasons: the endpoint URL changes when the backend moves, the loading spinner changes when the designer restyles, the caching rule changes when the product adds offline mode. If all of that lives in one place, every change touches everything and every change risks breaking everything. Separating those concerns into folders with boundaries means a change in one folder has no reason to touch the others — and a bug introduced in one cannot silently travel into another, because the dependency direction forbids the import." />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper title="Folders by feature — the Angular standard">
+      <ui-text-block text="The alternative — fetch-and-setState inline in the component, or a layer-first tree that scatters one capability across four top-level folders — rots in both directions. This app follows the Angular ecosystem's own standard shape: folders by feature. app/ is the shell (bootstrap providers + the lazy feature table); features/<feature>/ owns a capability end to end (its routes, its pages, and — when it owns data — its data-access + domain); shared/ holds the presentational primitives every screen reuses; core/ holds app-wide singletons (config, the typed-error mapping, the retry interceptor, failure injection). Dependencies point downward: features → shared → core. The one cross-feature seam is the posts data-access, consumed through inject(PostsService)." />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 1. The folders + the CENTERPIECE diagram -->
+  <ui-section-wrapper title="The folders in this app">
+    <ui-content-group-wrapper
+      title="Each folder owns one concern and may not reach across"
+    >
+      <ui-text-block text="Read this table as a contract: the 'may not touch' column is enforced by src/architecture-invariants.spec.ts, a static source-scanning spec that runs with every test run (the lint-based equivalents — Sheriff or eslint-plugin-boundaries, or Nx tags at monorepo scale — enforce the same rules in larger apps). Every file in src/app/ belongs to exactly one of these folders. The diagram below is the visual form of that contract — every arrow points downward." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.layerMap"
+        [defaultOpen]="true"
+        caption="The four folders and what each one owns."
+      />
+      <ui-code-block
+        language="text"
+        [code]="snippets.layerOneLiners"
+        caption="One sentence each — the folder's reason to exist."
+      />
+      <ui-code-block
+        language="text"
+        [code]="snippets.depRuleAscii"
+        caption="The dependency rule: arrows point downward. The posts data-access is the single sanctioned cross-feature seam."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="The folder explorer — pick a folder, read its contract"
+    >
+      <ui-text-block text="The live explorer below renders the contract as data: what each folder owns, what it may depend on, what it may NOT depend on, and the real files inside it. The 'may NOT depend on' line is the one that keeps the architecture from rotting — it is what the invariants spec checks." />
+    </ui-content-group-wrapper>
+    <ui-example label="Pick a folder card — the contract is data, not prose">
+      <app-arch-layer-explorer />
+    </ui-example>
+    <ui-code-block
+      language="text"
+      [code]="snippets.folderTree"
+      caption="The real tree — src/app/. Environments stay at src/environments for fileReplacements."
+    />
+  </ui-section-wrapper>
+
+  <!-- 2. The import checker -->
+  <ui-section-wrapper
+    title="The import checker — the rule as a pure function"
+  >
+    <ui-content-group-wrapper
+      title="Pick the folder you are editing; see which imports are legal"
+    >
+      <ui-text-block text="The same dependency rule, encoded as a pure function and applied to realistic import lines drawn from this app's own modules. core/ importing a feature, shared/ importing a feature, a feature importing another feature's pages, a screen importing a DTO or HttpClient — all ILLEGAL, and all caught by the invariants spec if you actually write them. The one green cross-feature case is the sanctioned posts seam. In a larger workspace the same check runs as an Nx tag boundary or a Sheriff rule in lint; here it runs as a test." />
+    </ui-content-group-wrapper>
+    <ui-example label="Every row's verdict comes from the same rule the spec enforces">
+      <app-arch-import-checker />
+    </ui-example>
+  </ui-section-wrapper>
+
+  <!-- 3. The data path -->
+  <ui-section-wrapper
+    title="The data path — one feature, one service to inject"
+  >
+    <ui-content-group-wrapper
+      title="features/posts/data-access owns everything about fetching posts"
+    >
+      <ui-text-block text="The posts feature shows the shape at its fullest: domain/post.ts is the model the UI consumes; data-access/ owns the PostsService screens inject, the PostsApi transport contract (fake vs live, bound once by providePosts from AppConfig.wiring), the PostsDb cache contract, the wire DTO, and the offline-first fallback policy. Screens inject ONE service; typed errors are THROWN by the data access and CAUGHT by the component, which classifies them and decides the treatment." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.serviceExcerpt"
+        [defaultOpen]="true"
+        caption="features/posts/data-access/posts.service.ts — providedIn: 'root', caching policy, notice signal."
+      />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.apiContractExcerpt"
+        caption="Abstract classes as DI contracts + the fake-vs-live factory binding."
+      />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.providersExcerpt"
+        caption="posts.providers.ts — the feature's composition root; app.config.ts wires it once."
+      />
+    </ui-content-group-wrapper>
+    <ui-content-group-wrapper
+      title="Errors are thrown, caught, classified"
+    >
+      <ui-text-block text="One error stage: the data access throws typed exceptions (chained via the standard Error.cause); the component catches and runs classifyError to get {kind, severity, message}; severity drives the treatment — critical renders the full-screen error frame, warning renders a non-blocking banner. No Result envelope, no second Failure type, no two-stage mapping. The Exception-handling screen walks this live." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.errorExcerpt"
+        [defaultOpen]="true"
+        caption="core/error-handling/http-error.ts + classify.ts + the component's try/catch."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 4. Lazy routes -->
+  <ui-section-wrapper
+    title="Lazy routes — the feature owns its route subtree"
+  >
+    <ui-content-group-wrapper
+      title="loadChildren per feature; loadComponent per page"
+    >
+      <ui-text-block text="app.routes.ts maps each top-level path to the feature's own routes file via loadChildren — the initial bundle ships only the shell. Inside a feature, the routes file lists its pages with loadComponent (one per route), so hub features like ui/ and state-management/ lazily load each sub-screen independently. Preloading (PreloadAllModules in app.config.ts) fetches the chunks in the background after startup, so warm navigations are instant." />
+      <ui-code-block
+        language="ts"
+        [code]="snippets.routesExcerpt"
+        [defaultOpen]="true"
+        caption="app.routes.ts + features/ui/ui.routes.ts — the two-level lazy table."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 5. The request tracer -->
+  <ui-section-wrapper
+    title="Live — walk one request through the folders"
+  >
+    <ui-content-group-wrapper
+      title="shell → feature → core → back, with and without a failure"
+    >
+      <ui-text-block text="The tracer walks a real fetch of the posts list, one folder boundary at a time — the route mounting the page, PostsService's caching policy, the transport, the core interceptor + error mapping, the cache fallback, and the render. Toggle 'inject a network failure' to see the thrown-error path: the typed exception travels up, the component catches it, classifies it, and renders the blocking treatment. Each step names the real file that owns it." />
+    </ui-content-group-wrapper>
+    <ui-example label="Every step is a real file in this repo">
+      <app-arch-request-tracer />
+    </ui-example>
+    <ui-code-block
+      language="text"
+      [code]="snippets.flowTrace"
+      caption="The same trace as code — each hop is a folder boundary with a reason."
+    />
+  </ui-section-wrapper>
+
+  <!-- 6. Smart vs presentational -->
+  <ui-section-wrapper
+    title="Smart pages, presentational primitives"
+  >
+    <ui-content-group-wrapper
+      title="Where components live is decided by who reuses them"
+    >
+      <ui-code-block
+        language="text"
+        [code]="snippets.smartVsPresentational"
+        [defaultOpen]="true"
+        caption="The component split + the folder rule (shared vs feature-local vs colocated)."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 7. The payoff -->
+  <ui-section-wrapper
+    title="The payoff"
+  >
+    <ui-content-group-wrapper
+      title="What the boundaries buy"
+    >
+      <ui-code-block
+        language="text"
+        [code]="snippets.payoff"
+        [defaultOpen]="true"
+        caption="Testability, swappability, parallel work, framework isolation."
+      />
+      <ui-code-block
+        language="text"
+        [code]="snippets.errorPipeline"
+        caption="The error path across folders — thrown, caught, classified, rendered."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+
+  <!-- 8. Contrast exhibit -->
+  <ui-section-wrapper
+    title="Contrast — the layer-first template this guide used to teach"
+  >
+    <ui-content-group-wrapper title="Why the old layout is gone (kept as a reference, not a recommendation)">
+      <ui-text-block text="Earlier versions of this guide organised the code as domain/ → data/ → core/ → ui/ with use cases, repositories, and a Result envelope — a mobile template ported to the web. It is a legitimate shape in Flutter/Android (their official guidance prescribes it); in Angular it fights the framework. The exhibit below records the reasoning, clearly framed as history rather than guidance; the API-handling screen carries the deeper version." />
+      <ui-code-block
+        language="text"
+        [code]="snippets.contrast"
+        [defaultOpen]="true"
+        caption="History, not guidance: the layer-first tree vs folders by feature."
+      />
+    </ui-content-group-wrapper>
+  </ui-section-wrapper>
+</div>

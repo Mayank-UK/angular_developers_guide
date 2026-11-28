@@ -1,3 +1,4 @@
+- DIRECTION (developer, 2026-11-28 — SUPERSEDES the "architecture similar to react_developers_guide / use cases, repositories, repositoriesImpl…" instructions below): follow ~/Downloads/clean_architecture_dir_structure.md §A4 — folders-by-feature (core/ singletons + shared/ + features/<feature>/{data-access,domain,ui,pages,routes}, or Nx libs by scope+type), standalone components + signals, HttpClient + functional interceptors, DI via inject(); NO hand-rolled container, NO use-case classes, NO Result/Failure type. Audit + evidence: ~/Downloads/developer_guides_architecture_audit.md.
 - Project requirements
   - I want to implement an angular project /Development/personal/angular/angular_developers_guide following the code architecture similar to Development/personal/react/react_developers_guide, separating ui, domain, data layer, error handling, state management, etc
   - I will add my requirements to this file marked as "⏳" and as you keep finishing them, you can replace "⏳" with "✅"
@@ -13,44 +14,44 @@
 # AI defined section:
 
 ## Current state
-- Angular 22 teaching app (standalone + signals, strict TS, clean layering domain/data/core/ui with Angular DI as the seam).
-  Read ARCHITECTURE.md (layering, error pipeline, key decisions) before touching code.
+- Angular 22 teaching app — folders by feature (§A4): src/app/core (singletons: config + APP_CONFIG token,
+  typed-error vocabulary http-error/classify, functional retry interceptor, ScenarioService failure injection,
+  analytics beacons) · src/app/shared (components + design-system tokens/ThemeService) ·
+  src/app/features/<feature>/{pages,ui,<feature>.routes.ts} (17 lazy feature subtrees via loadChildren) ·
+  src/app/features/posts/{domain,data-access} (the one sanctioned cross-feature seam). Standalone + OnPush +
+  signals everywhere. Environments stay at src/environments (fileReplacements).
+- Data path: features/posts/data-access — PostsService (providedIn 'root'; remote-first + write-through Dexie
+  cache + offline-first fallback + notice signal) behind PostsApi/PostsDb abstract-class contracts, bound by
+  providePosts(config) from AppConfig.wiring (fake vs live). Typed errors THROWN (standard Error.cause chains),
+  caught per component via classifyError → severity-driven render. NO Result/Failure/use-case/repository-impl —
+  the old Flutter-family pipeline exists only as clearly-framed contrast exhibits.
+- Read ARCHITECTURE.md (layout, boundary rules, data path, testing posture) before touching code.
 - Docker-only tooling: NO node_modules on host — ALL build/test/serve run in Docker; do NOT run npm/ng on the host.
   - dev (HMR, :4200): `docker compose -f .docker/docker-compose.dev.yml up`
   - one-off cmds: `docker compose -f .docker/docker-compose.dev.yml run --rm app <cmd>` (e.g. npm test, npm run build)
-  - prod (nginx, loopback :8080): build image `docker build -f .docker/Dockerfile.prod -t ghcr.io/mayank-uk/angular-guide-web:ci .`, then
-    `docker compose -f .docker/docker-compose.prod.yml -f .docker/docker-compose.ci.yml up -d --wait` (see README)
-- CRITICAL install gotcha: every `npm ci` (host/CI/Docker) REQUIRES `--legacy-peer-deps` — stable NgRx 21 peer-pins @angular/core ^21 vs this
-  project's Angular 22; plain npm ci dies with ERESOLVE (proven 2026-10-22). Already in Dockerfile.prod + ci.yml; keep it anywhere npm ci runs.
-- `ng test` (@angular/build:unit-test, vitest) runs in RUN mode and exits in non-TTY environments — no --watch=false/CI=true needed in CI;
-  explicit watch variant = `npm run test:watch`. Suite today: 79 tests / 13 spec files.
-- CI/CD (2026-10-22, family spec): .github/workflows/ci.yml (test → secrets → e2e → vm-arch → build-push → ghcr-prune)
-  + deploy-production.yml (blue/green via shared caddy; flip file /home/ubuntu/angular_developers_guide/platform/upstream.caddy).
-  - Contracts: image ghcr.io/mayank-uk/angular-guide-web, container adg_web_<color>, network adg_frontend,
-    hostname angulardevelopersguide.mayankcodeworks.com, CI compose project angular_developers_guide_ci.
-  - e2e/ = standalone Playwright package (own lockfile, NO webServer, E2E_BASE_URL defaults http://127.0.0.1:8080) — run it against the booted CI stack.
-  - Deploy release-scp shape: target `releases/<sha>` + strip_components: 0 (sibling rdg uses strip 1 + /.docker target — do NOT mix the two shapes; double-nests).
-- Domain migrated 2026-10-23: makbuilds.duckdns.org → mayankcodeworks.com (old URLs 301 at the caddy edge).
-- Umami analytics (2026-10-24, master 05d1c95): self-hosted umami.mayankcodeworks.com, website_id 21d8bbbb-f047-4209-b49c-dc4e5f07ebcf;
-  token-gated beacon + typed events topic-open{topic} (NavigationEnd + bootstrap direct report, mutually exclusive — cold deep-links covered)
-  + copy-code{path}.
-- Angular has no env vars: src/environments/analytics.ts __UMAMI_SRC__/__UMAMI_ID__ tokens + Dockerfile sed swap fed by UMAMI_* repo-level
-  GitHub Variables (never environment-scoped; unreplaced/empty = disabled).
-- Beacon tag carries data-distinct-id (2026-10-25 ✅): stable per-browser visitor id — localStorage 'mcw_vid' UUID minted pre-append; Umami auto-identify dedupes visitors across IP churn.
-  Verify: ng build (Docker) green + dist grep mcw_vid hits browser/chunk-*.js; runtime check pending post-deploy.
-- REUSE these contracts, do not recreate: design tokens src/ui/design-system/tokens.css (consume var(--…)) + ThemeService;
-  app-hub-view (src/app/views/hub/) + app-placeholder; route paths const src/app/layout/route-paths.ts.
-  - UI primitives in src/ui/components/: section-wrapper, text-block, code-block, example, content-group-wrapper, link-card, show-error, theme-toggle.
-- Core/domain/data layers complete; views resolve data ONLY via DI tokens (src/core/di/tokens.ts: POST_REPOSITORY, GET_POSTS_USE_CASE, APP_CONFIG)
-  using inject(...). Enforced by src/architecture-invariants.spec.ts.
-- Conventions: const-object + literal union, NEVER enum. A view never imports a DTO/DAO/HttpClient. Match the surrounding code's style.
-  Documented teaching-zone exceptions: database_handling/demo-cache-wiring.ts, state_management/rxjs_server_state/**.
-- All 24 screens implemented + polished; every screen its own lazy OnPush standalone chunk (signals input()/output()/model()/viewChild());
-  route-loading progress bar in root shell + withPreloading(PreloadAllModules) (route table verified guard-free).
-- Process: build each screen as a SUBAGENT pointed at the matching react_developers_guide screen (src/ui/views/<name>/) as reference,
-  adapted to Angular idioms; update this file after each screen lands.
-- History (one-time setup, all screens, 2026-08-07 senior review 9-10/10 + 5 surgical refactors, polish pass, 2026-10-22 CI/CD + route-loading UX) → archived in devlog.md.
+  - prod (nginx, loopback :8080): `docker build -f .docker/Dockerfile.prod -t ghcr.io/mayank-uk/angular-guide-web:ci .`
+    then `docker compose -f .docker/docker-compose.prod.yml -f .docker/docker-compose.ci.yml up -d --wait` (see README)
+- CRITICAL install gotcha: every `npm ci` REQUIRES `--legacy-peer-deps` (NgRx 21 peer-pins @angular/core ^21 vs
+  Angular 22; plain npm ci dies with ERESOLVE). Already in Dockerfile.dev + Dockerfile.prod + ci.yml.
+- `ng test` (vitest, @angular/build:unit-test) runs and EXITS in non-TTY; watch variant = `npm run test:watch`.
+  Suite: 72 tests / 13 spec files (incl. posts.service.spec offline-first matrix + classify.spec + invariants).
+- Verifier: `npm test` + `npm run build` in Docker. NO lint script exists (prettier only, no eslint) — boundary
+  enforcement is src/architecture-invariants.spec.ts: dead pipeline stays dead; screens reach posts data-access
+  only via PostsService/getWiring/Post/contracts; core never imports features/shared; shared never imports
+  features; features never import other features (posts data-access/domain excepted); no enum. Teaching zones:
+  features/database-handling/pages/demo-cache-wiring.ts + features/state-management/pages/rxjs-server-state/**.
+- REUSE: shared/components (section-wrapper, text-block, code-block, example, content-group-wrapper, link-card,
+  show-error, theme-toggle, hub-view, placeholder) + shared/design-system tokens.css (var(--…)) + ThemeService;
+  RoutePaths at src/app/layout/route-paths.ts. Conventions: const-object + literal union, NEVER enum; kebab-case
+  files; inject() as field initialisers; match surrounding style.
+- CI/CD contracts unchanged (image ghcr.io/mayank-uk/angular-guide-web, adg_web_<color>, adg_frontend network,
+  angulardevelopersguide.mayankcodeworks.com; e2e standalone Playwright vs booted stack; release-scp shape).
+- Analytics/Faro carriers unchanged (src/environments/analytics.ts tokens + Dockerfile sed + UMAMI_*/FARO_* vars).
+- History (one-time setup, screens, CI/CD, analytics/faro, 2026-11-28 folders-by-feature restructure) → devlog.md.
 
 ## Active tasks
-- Faro crash-telemetry beacon ✅ 2026-10-31 (commit 3d4cb05): Angular env-token carrier (analytics.ts placeholders + Dockerfile.prod sed + ci build-args), umami-mirrored. Tests 93/93 + build green. Needs repo Variables FARO_URL + FARO_APP=angulardevelopersguide.
 - ⏳ First production deploy needs the VM dirs + caddy snippet `adg.caddy` from the infra repo (family-standard, per spec).
+- ⏳ If lint tooling is ever introduced, prefer Sheriff (@softarc/sheriff) or eslint-plugin-boundaries to encode the
+  invariants spec's boundary rules in lint; deliberately NOT added now (no-new-dependencies constraint).
+- ⏳ 2026-11-28 follow-ups found during restructure (non-blocking): testing screen's spec counts are hardcoded
+  (update when the suite changes); react sibling audit/fixes remain per ~/Downloads/developer_guides_architecture_audit.md.

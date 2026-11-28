@@ -10,21 +10,22 @@ import { provideStoreDevtools } from '@ngrx/store-devtools';
 
 import { routes } from './app.routes';
 import { environment } from '../environments/environment';
-import { createAppConfig } from '../core/config';
-import { provideData } from '../data/providers';
-import { retryInterceptor } from '../data/remote/retry.interceptor';
+import { createAppConfig } from './core/config';
+import { providePosts } from './features/posts/data-access/posts.providers';
+import { retryInterceptor } from './core/interceptors/retry.interceptor';
 // Teaching demo for the state-management / NgRx screen. Registered app-wide so
 // `inject(Store)` works anywhere; INERT until an action dispatches, so it does
-// not disturb the other screens. See src/app/views/state_management/ngrx/.
-import { todosReducer } from './views/state_management/ngrx/todos-feature/todos.reducer';
-import { TodosEffects } from './views/state_management/ngrx/todos-feature/todos.effects';
+// not disturb the other screens. See
+// src/app/features/state-management/pages/ngrx/.
+import { todosReducer } from './features/state-management/pages/ngrx/todos-feature/todos.reducer';
+import { TodosEffects } from './features/state-management/pages/ngrx/todos-feature/todos.effects';
 // Teaching demo for the state-management / NgRx SignalStore screen. A
 // signalStore class is an @Injectable, so listing it in providers registers a
 // ROOT SINGLETON (the v21 form of the older `provideState(TodosStore)` helper);
 // `inject(TodosStore)` works anywhere. It is INERT until a method is called, so
 // it does not disturb the other screens. See
-// src/app/views/state_management/signal_store/.
-import { TodosStore } from './views/state_management/signal_store/todos-store/todos.store';
+// src/app/features/state-management/pages/signal-store/.
+import { TodosStore } from './features/state-management/pages/signal-store/todos-store/todos.store';
 
 /**
  * The global NgRx store. One feature today (`todos`); add more as the app
@@ -40,7 +41,7 @@ export const appConfig: ApplicationConfig = {
     // is side-effect free.
     provideRouter(routes, withPreloading(PreloadAllModules)),
     provideHttpClient(withInterceptors([retryInterceptor])),
-    provideData(createAppConfig(environment)),
+    providePosts(createAppConfig(environment)),
     provideStore({ todos: todosReducer }),
     provideEffects([TodosEffects]),
     provideStoreDevtools({

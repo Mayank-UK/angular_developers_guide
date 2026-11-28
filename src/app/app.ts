@@ -16,9 +16,9 @@ import {
   RouterOutlet,
 } from '@angular/router';
 import { filter } from 'rxjs';
-import { ThemeToggle } from '../ui/components/theme-toggle/theme-toggle';
-import { initAnalytics, trackEvent } from '../ui/analytics/analytics';
-import { initCrashTelemetry } from '../ui/analytics/crash-telemetry';
+import { ThemeToggle } from './shared/components/theme-toggle/theme-toggle';
+import { initAnalytics, trackEvent } from './core/analytics/analytics';
+import { initCrashTelemetry } from './core/analytics/crash-telemetry';
 import { RoutePaths } from './layout/route-paths';
 
 /** The route-progress bar is revealed only after this much pending time, so
